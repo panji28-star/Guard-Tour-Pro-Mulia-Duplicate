@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <link rel="manifest" href="manifest.json">
+
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js');
+            });
+        }
+    </script>
+
+    <!-- ==========================================
+         META TAGS UNTUK FITUR WEB APP (PWA) & FULLSCREEN
+         ========================================== -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Guard Tour">
+    <meta name="application-name" content="Guard Tour">
+    <meta name="theme-color" content="#0f172a"> 
+
+    <title>Guard Tour Pro - Mulia Group</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel untuk JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Iconify untuk Ikon Lucide -->
+    <script src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
+
+    <!-- Pustaka QR Code Generator Ringan untuk Fitur Admin Baru -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+    <!-- Firebase SDK (Compat Version) -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+
+    <style>
+        /* ========================================================
+           PENCEGAHAN SALAH PENCET & PENGALAMAN APLIKASI NATIVE
+           ======================================================== */
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow-x: hidden;
+            overscroll-behavior-y: none; 
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            touch-action: manipulation;
+        }
+
+        input, textarea, select {
+            -webkit-user-select: auto;
+            user-select: auto;
+            font-size: 16px !important; 
+        }
+
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        .custom-scrollbar { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+
+        @keyframes scan-line { 
+            0% { top: 0%; opacity: 0; } 
+            20% { opacity: 1; } 
+            80% { opacity: 1; } 
+            100% { top: 100%; opacity: 0; } 
+        }
+        .animate-scan-line { animation: scan-line 2.5s infinite ease-in-out; }
+        
+        @keyframes shake { 
+            0%, 100% { transform: translateX(0); } 
+            25% { transform: translateX(-5px); } 
+            75% { transform: translateX(5px); } 
+        }
+        .shake { animation: shake 0.3s ease-in-out; }
+
+        iconify-icon {
+            display: inline-flex;
+            vertical-align: middle;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans selection:bg-blue-100">
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // --- FIREBASE INITIALIZATION ---
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        let app, auth, db;
+        
+        if (firebaseConfig && !firebase.apps.length) {
+            app = firebase.initializeApp(firebaseConfig);
+            auth = firebase.auth();
+            db = firebase.firestore();
+        }
+        
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        // --- DAFTAR PETUGAS DEFAULT ---
+        const DEFAULT_GUARDS = [
+            "Rahmat", "Chairudin Zarkasih", "Lutman Sihite", "M Sidik", "Ade Suryana",
+            "Adi Wibawa", "Yayan Septiana", "Rachyudi", "Amirudin Zakaria", "Rahono",
+            "Suharyanto", "M Agus", "Dwi Komaryadi", "Timbul Wardoyo", "Aan Handoko",
+            "Fajar Suvianto", "Faturahman", "Hartoyo", "Widarko", "Isvan Sugianto",
+            "Murjito", "Prihartono", "Saeful Rahmat", "Sarifullah", "Sularto",
+            "Suripto", "Suaib", "Adang Kustarna", "Amarullah", "M Firly",
+            "Harun Supriyadi", "Hasani", "Ikhwan Pratama", "Kandar Sukma", "M Taufik",
+            "Mijil Arisma", "Ramces Simmbolon", "Rian Riswara", "Robby", "Rony",
+            "M Tian", "Yusuf Solehudin", "Asnawar"
+        ].sort();
+
+        const ADMIN_PASSWORD = "Mulia2026";
+
+        const TOUR_OPTIONS = {
+            'Patroli Perimeter': ['Lantai 1 (Selatan)', 'Lantai 2 (Selatan)', 'Carpark P1', 'Carpark P2'],
+            'Patroli Gedung': ['Lantai 1 (Utara)', 'Lantai 2 (Utara)', 'Basement B1', 'Basement B2']
+        };
+
+        const AUTOMATIC_SHIFT_DATA = {
+            'Pagi': ['Jam 06.00 - 08.00 Wib', 'Jam 08.00 - 10.00 Wib', 'Jam 10.00 - 12.00 Wib', 'Jam 12.00 - 14.00 Wib'],
+            'Siang': ['Jam 14.00 - 16.00 Wib', 'Jam 16.00 - 18.00 Wib', 'Jam 18.00 - 20.00 Wib', 'Jam 20.00 - 22.00 Wib'],
+            'Malam': ['Jam 22.00 - 24.00 Wib', 'Jam 00.00 - 02.00 Wib', 'Jam 02.00 - 04.00 Wib', 'Jam 04.00 - 06.00 Wib']
+        };
+
+        const INCIDENT_CATEGORIES = [
+            'Pencurian / Kehilangan', 'Kerusakan Fasilitas', 'Kebakaran / Asap', 
+            'Orang Mencurigakan', 'Kecelakaan / Medis', 'Pelanggaran Aturan', 
+            'Penemuan Barang', 'Lain-lain'
+        ];
+
+        function App() {
+            const [user, setUser] = useState(null);
+            const [isOnline, setIsOnline] = useState(navigator.onLine);
+            
+            // --- AUTH & ROSTER STATE ---
+            const [isAuthenticated, setIsAuthenticated] = useState(false);
+            const [guardName, setGuardName] = useState('');
+            const [guardRoster, setGuardRoster] = useState(DEFAULT_GUARDS);
+            const [loginSearch, setLoginSearch] = useState('');
+            const [showAdminModal, setShowAdminModal] = useState(false);
+            const [adminPassInput, setAdminPassInput] = useState('');
+            const [newGuardInput, setNewGuardInput] = useState('');
+            const [pendingNewGuards, setPendingNewGuards] = useState([]);
+            const [guardToDelete, setGuardToDelete] = useState(''); 
+
+            // Fitur Generator QR Code di menu Admin
+            const [qrTextInput, setQrTextInput] = useState('');
+            const [generatedQrUrl, setGeneratedQrUrl] = useState('');
+            const qrContainerRef = useRef(null);
+
+            // --- APP STATE ---
+            const [activeTab, setActiveTab] = useState('patrol'); 
+            const [selectedTour, setSelectedTour] = useState('');
+            const [selectedCheckpoint, setSelectedCheckpoint] = useState('');
+            const [logs, setLogs] = useState([]); 
+            const [pendingLogs, setPendingLogs] = useState([]); 
+            const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+            
+            const [activeShiftBtn, setActiveShiftBtn] = useState(''); 
+            const [activeJamBtn, setActiveJamBtn] = useState(''); 
+            const [activeTanggalBtn, setActiveTanggalBtn] = useState('Hari Ini'); 
+            const [manualTanggalInput, setManualTanggalInput] = useState(''); 
+
+            const [incidentLocation, setIncidentLocation] = useState('');
+            const [incidentCategory, setIncidentCategory] = useState('');
+            const [incidentDesc, setIncidentDesc] = useState('');
+            
+            const videoRef = useRef(null);
+            const [stream, setStream] = useState(null);
+            const [cameraError, setCameraError] = useState('');
+            const [isSaving, setIsSaving] = useState(false);
+            const [successMsg, setSuccessMsg] = useState('');
+            const [isScanningQR, setIsScanningQR] = useState(false);
+            const [isExporting, setIsExporting] = useState(false);
+            const [isFlashOn, setIsFlashOn] = useState(false);
+            const [validationError, setValidationError] = useState('');
+            
+            const [isCapturing, setIsCapturing] = useState(false);
+            const [viewPhotoUrl, setViewPhotoUrl] = useState(null);
+            const [readyFile, setReadyFile] = useState(null);
+            const [showShareModal, setShowShareModal] = useState(false);
+
+            const barcodeDetectorRef = useRef(null);
+
+            const selectedTimeSlot = useMemo(() => {
+                if (!activeShiftBtn || !activeJamBtn) return '';
+                const tanggalTeks = activeTanggalBtn === 'Hari Ini' 
+                    ? new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) 
+                    : manualTanggalInput;
+                return `Shift ${activeShiftBtn} (${activeJamBtn}) [tgl: ${tanggalTeks || '-'}]`;
+            }, [activeShiftBtn, activeJamBtn, activeTanggalBtn, manualTanggalInput]);
+
+            useEffect(() => {
+                if ('BarcodeDetector' in window) {
+                    try {
+                        barcodeDetectorRef.current = new window.BarcodeDetector();
+                    } catch (e) {}
+                }
+            }, []);
+
+            const displayLogs = useMemo(() => {
+                const combined = [...pendingLogs, ...logs.filter(l => !pendingLogs.find(p => p.id === l.id))];
+                return combined.sort((a, b) => b.timestamp - a.timestamp);
+            }, [logs, pendingLogs]);
+
+            const filteredRoster = useMemo(() => {
+                return guardRoster.filter(name => name.toLowerCase().includes(loginSearch.toLowerCase()));
+            }, [guardRoster, loginSearch]);
+
+            useEffect(() => {
+                const handleOnline = () => { setIsOnline(true); playVoice('Koneksi internet kembali terhubung.'); };
+                const handleOffline = () => { setIsOnline(false); playVoice('Sinyal hilang. Mode offline diaktifkan.'); };
+                window.addEventListener('online', handleOnline);
+                window.addEventListener('offline', handleOffline);
+                return () => { window.removeEventListener('online', handleOnline); window.removeEventListener('offline', handleOffline); }
+            }, []);
+
+            useEffect(() => {
+                const savedPending = localStorage.getItem('guard_tour_pending_logs');
+                if (savedPending) { try { setPendingLogs(JSON.parse(savedPending)); } catch (e) {} }
+
+                const savedPendingGuards = localStorage.getItem('guard_tour_pending_guards');
+                if (savedPendingGuards) { try { setPendingNewGuards(JSON.parse(savedPendingGuards)); } catch (e) {} }
+
+                const cachedRoster = localStorage.getItem('guard_roster_cache');
+                if (cachedRoster) { 
+                    try { 
+                        const cached = JSON.parse(cachedRoster);
+                        const merged = [...new Set([...DEFAULT_GUARDS, ...cached])].sort();
+                        setGuardRoster(merged);
+                    } catch (e) {} 
+                }
+                
+                const savedSession = sessionStorage.getItem('guard_active_session');
+                if (savedSession) {
+                    setGuardName(savedSession);
+                    setIsAuthenticated(true);
+                }
+            }, []);
+
+            useEffect(() => {
+                if (!auth) return;
+                const initAuth = async () => {
+                    try {
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await auth.signInWithCustomToken(__initial_auth_token);
+                        } else {
+                            await auth.signInAnonymously();
+                        }
+                    } catch (error) {}
+                };
+                if (isOnline) initAuth();
+                
+                const unsubscribe = auth.onAuthStateChanged((u) => setUser(u));
+                return () => unsubscribe();
+            }, [isOnline]);
+
+            useEffect(() => {
+                if (!user || !db) return;
+
+                const rosterPath = `artifacts/${appId}/public/data/guard_roster`;
+                const unsubscribeRoster = db.collection(rosterPath).onSnapshot((snapshot) => {
+                    const fetchedNames = snapshot.docs.map(doc => doc.data().name);
+                    const mergedRoster = [...new Set([...DEFAULT_GUARDS, ...fetchedNames, ...pendingNewGuards])].sort();
+                    setGuardRoster(mergedRoster);
+                    localStorage.setItem('guard_roster_cache', JSON.stringify(mergedRoster));
+                }, console.error);
+
+                const logsPath = `artifacts/${appId}/users/${user.uid}/patrol_logs`;
+                const unsubscribeLogs = db.collection(logsPath).onSnapshot((snapshot) => {
+                    const fetchedLogs = snapshot.docs.map(doc => doc.data());
+                    setLogs(fetchedLogs);
+                }, console.error);
+
+                return () => { unsubscribeRoster(); unsubscribeLogs(); };
+            }, [user, pendingNewGuards]);
+
+            useEffect(() => {
+                if (!isOnline || !user || !db) return;
+
+                const syncLogs = async () => {
+                    if (pendingLogs.length === 0) return;
+                    let currentQueue = [...pendingLogs];
+                    for (const log of pendingLogs) {
+                        try {
+                            await db.collection(`artifacts/${appId}/users/${user.uid}/patrol_logs`).doc(log.id).set(log);
+                            currentQueue = currentQueue.filter(l => l.id !== log.id);
+                            setPendingLogs([...currentQueue]);
+                            localStorage.setItem('guard_tour_pending_logs', JSON.stringify(currentQueue));
+                        } catch (err) {}
+                    }
+                };
+
+                const syncGuards = async () => {
+                    if (pendingNewGuards.length === 0) return;
+                    let currentGQueue = [...pendingNewGuards];
+                    for (const gName of pendingNewGuards) {
+                        try {
+                            const newRef = db.collection(`artifacts/${appId}/public/data/guard_roster`).doc();
+                            await newRef.set({ name: gName, addedAt: new Date().toISOString() });
+                            currentGQueue = currentGQueue.filter(n => n !== gName);
+                            setPendingNewGuards([...currentGQueue]);
+                            localStorage.setItem('guard_tour_pending_guards', JSON.stringify(currentGQueue));
+                        } catch (err) {}
+                    }
+                };
+
+                syncLogs();
+                syncGuards();
+            }, [isOnline, user, pendingLogs.length, pendingNewGuards.length]);
+
+            const stats = useMemo(() => ({
+                total: displayLogs.length,
+                today: displayLogs.filter(l => l.date === new Date().toLocaleDateString('id-ID')).length,
+                pending: pendingLogs.length
+            }), [displayLogs, pendingLogs]);
+
+            const playVoice = (message) => {
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel(); 
+                    const utterance = new SpeechSynthesisUtterance(message);
+                    utterance.lang = 'id-ID'; utterance.rate = 0.95; utterance.pitch = 0.8; 
+                    window.speechSynthesis.speak(utterance);
+                }
+            };
+
+            const handleLogin = (name) => {
+                setGuardName(name);
+                setIsAuthenticated(true);
+                sessionStorage.setItem('guard_active_session', name);
+                playVoice(`Selamat bertugas, ${name}`);
+            };
+
+            const handleLogout = () => {
+                setGuardName('');
+                setIsAuthenticated(false);
+                sessionStorage.removeItem('guard_active_session');
+                setSelectedTour('');
+                setActiveShiftBtn('');
+                setActiveJamBtn('');
+                setActiveTab('patrol');
+                stopCamera();
+            };
+
+            const handleAdminAddGuard = async () => {
+                if (adminPassInput !== ADMIN_PASSWORD) {
+                    setValidationError('Password Admin Salah!');
+                    playVoice('Password salah');
+                    setTimeout(() => setValidationError(''), 2500);
+                    return;
+                }
+                if (!newGuardInput.trim()) {
+                    setValidationError('Nama tidak boleh kosong');
+                    setTimeout(() => setValidationError(''), 2500);
+                    return;
+                }
+
+                const newName = newGuardInput.trim().toUpperCase();
+                
+                const updatedQueue = [...pendingNewGuards, newName];
+                setPendingNewGuards(updatedQueue);
+                localStorage.setItem('guard_tour_pending_guards', JSON.stringify(updatedQueue));
+                
+                const mergedRoster = [...new Set([...guardRoster, newName])].sort();
+                setGuardRoster(mergedRoster);
+                localStorage.setItem('guard_roster_cache', JSON.stringify(mergedRoster));
+
+                setSuccessMsg('Anggota Berhasil Ditambahkan!');
+                playVoice('Anggota baru berhasil didaftarkan');
+                setTimeout(() => setSuccessMsg(''), 3000);
+                
+                setNewGuardInput('');
+            };
+
+            const handleAdminDeleteGuard = async () => {
+                if (adminPassInput !== ADMIN_PASSWORD) {
+                    setValidationError('Password Admin Salah!');
+                    playVoice('Password salah');
+                    setTimeout(() => setValidationError(''), 2500);
+                    return;
+                }
+                if (!guardToDelete) {
+                    setValidationError('Pilih nama yang ingin dihapus!');
+                    setTimeout(() => setValidationError(''), 2500);
+                    return;
+                }
+
+                const updatedRoster = guardRoster.filter(name => name !== guardToDelete);
+                setGuardRoster(updatedRoster);
+                localStorage.setItem('guard_roster_cache', JSON.stringify(updatedRoster));
+
+                const updatedPending = pendingNewGuards.filter(name => name !== guardToDelete);
+                setPendingNewGuards(updatedPending);
+                localStorage.setItem('guard_tour_pending_guards', JSON.stringify(updatedPending));
+
+                if (isOnline && db) {
+                    try {
+                        const rosterPath = `artifacts/${appId}/public/data/guard_roster`;
+                        const snapshot = await db.collection(rosterPath).where('name', '==', guardToDelete).get();
+                        snapshot.forEach(doc => { doc.ref.delete(); });
+                    } catch (e) {}
+                }
+
+                setSuccessMsg('Anggota Berhasil Dihapus!');
+                playVoice('Anggota berhasil dihapus dari sistem');
+                setTimeout(() => setSuccessMsg(''), 3000);
+                setGuardToDelete('');
+            };
+
+            const handleAdminGenerateQR = () => {
+                if (adminPassInput !== ADMIN_PASSWORD) {
+                    setValidationError('Password Admin Salah!');
+                    playVoice('Password salah');
+                    setTimeout(() => setValidationError(''), 2500);
+                    return;
+                }
+                if (!qrTextInput.trim()) {
+                    setValidationError('Ketik Nama Titik Checkpoint!');
+                    setTimeout(() => setValidationError(''), 2500);
+                    return;
+                }
+
+                if (qrContainerRef.current) qrContainerRef.current.innerHTML = '';
+                setGeneratedQrUrl('');
+
+                const qrEngine = new QRCode(qrContainerRef.current, {
+                    text: qrTextInput.trim().toUpperCase(),
+                    width: 180,
+                    height: 180,
+                    colorDark: "#0f172a",
+                    colorLight: "#ffffff",
+                    correctLevel: QRCode.CorrectLevel.H
+                });
+
+                setTimeout(() => {
+                    const imgElement = qrContainerRef.current.querySelector('img');
+                    if (imgElement) {
+                        setGeneratedQrUrl(imgElement.src);
+                        playVoice('Barcode lokasi berhasil dibuat');
+                    }
+                }, 300);
+            };
+
+            useEffect(() => { setSelectedCheckpoint(''); setIsScanningQR(false); setIsFlashOn(false); }, [selectedTour]);
+
+            const validateInputs = () => {
+                if (!activeShiftBtn) { playVoice('pilih tombol shift'); setValidationError('Silakan ketuk pilihan Tombol Shift!'); setTimeout(() => setValidationError(''), 2500); return false; }
+                if (!activeJamBtn) { playVoice('pilih tombol jam'); setValidationError('Silakan ketuk pilihan Tombol Jam Patroli!'); setTimeout(() => setValidationError(''), 2500); return false; }
+                if (activeTanggalBtn === 'Manual' && !manualTanggalInput.trim()) { playVoice('isi tanggal manual'); setValidationError('Ketik tanggal manual terlebih dahulu!'); setTimeout(() => setValidationError(''), 2500); return false; }
+                if (!selectedTour) { playVoice('pilih rute'); setValidationError('Silakan pilih Rute Penugasan!'); setTimeout(() => setValidationError(''), 2500); return false; }
+                return true;
+            };
+
+            const handleToggleScan = () => {
+                if (isScanningQR) setIsScanningQR(false);
+                else if (validateInputs()) setIsScanningQR(true);
+            };
+
+            useEffect(() => {
+                let scanInterval;
+                const performScan = async () => {
+                    if (!isScanningQR || !videoRef.current || videoRef.current.readyState < 2) return;
+                    try {
+                        if (barcodeDetectorRef.current) {
+                            const barcodes = await barcodeDetectorRef.current.detect(videoRef.current);
+                            if (barcodes.length > 0) handleScanSuccess(barcodes[0].rawValue);
+                        }
+                    } catch (e) {}
+                };
+                if (isScanningQR) scanInterval = setInterval(performScan, 500);
+                return () => clearInterval(scanInterval);
+            }, [isScanningQR]);
+
+            const handleScanSuccess = (value) => {
+                setSelectedCheckpoint(value);
+                setIsScanningQR(false);
+                setSuccessMsg('Checkpoint Ditemukan!');
+                playVoice('Checkpoint Ditemukan. Arahkan kamera untuk foto lokasi.'); 
+                setTimeout(() => setSuccessMsg(''), 1500);
+            };
+
+            useEffect(() => {
+                if (isAuthenticated && activeTab === 'patrol') {
+                    const timer = setTimeout(() => { startCamera(); }, 250);
+                    return () => clearTimeout(timer);
+                } else {
+                    stopCamera();
+                }
+            }, [activeTab, isAuthenticated]);
+
+            const startCamera = async () => {
+                setCameraError('');
+                if (stream) stopCamera();
+
+                try {
+                    const mediaStream = await navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: 'environment', width: 640, height: 485 }
+                    });
+                    setStream(mediaStream);
+                    if (videoRef.current) {
+                        videoRef.current.srcObject = mediaStream;
+                        videoRef.setAttribute('playsinline', 'true');
+                        videoRef.current.play().catch(()=>{});
+                    }
+                    return;
+                } catch (e) {}
+
+                try {
+                    const basicStream = await navigator.mediaDevices.getUserMedia({ video: true });
+                    setStream(basicStream);
+                    if (videoRef.current) {
+                        videoRef.current.srcObject = basicStream;
+                        videoRef.setAttribute('playsinline', 'true');
+                        basicStream.getVideoTracks()[0].applyConstraints({ facingMode: 'environment' }).catch(()=>{});
+                        videoRef.current.play().catch(()=>{});
+                    }
+                } catch (err) {
+                    setCameraError('Gagal memuat feed kamera. Pastikan izin aplikasi QuickEdit/Browser Anda sudah diizinkan.');
+                    playVoice('Kamera gagal diakses');
+                }
+            };
+
+            const stopCamera = () => {
+                if (stream) { 
+                    stream.getTracks().forEach(track => track.stop()); 
+                    setStream(null); 
+                    setIsFlashOn(false); 
+                    if (videoRef.current) videoRef.current.srcObject = null;
+                }
+            };
+
+            const toggleFlash = async () => {
+                if (!stream) return;
+                const track = stream.getVideoTracks()[0];
+                try {
+                    const capabilities = track.getCapabilities();
+                    if (!capabilities.torch) return;
+                    const newFlashState = !isFlashOn;
+                    await track.applyConstraints({ advanced: [{ torch: newFlashState }] });
+                    setIsFlashOn(newFlashState);
+                } catch (err) {}
+            };
+
+            const captureLocationPhoto = () => {
+                if (!videoRef.current) return null;
+                const canvas = document.createElement('canvas');
+                canvas.width = 320; canvas.height = 240; 
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+                return canvas.toDataURL('image/jpeg', 0.4); 
+            };
+
+            const handleSavePatrol = async () => {
+                if (!validateInputs()) return;
+                if (!selectedCheckpoint) return;
+                
+                setIsCapturing(true); 
+                
+                setTimeout(async () => {
+                    setIsCapturing(false); 
+                    setIsSaving(true);
+                    
+                    const photoDataUrl = captureLocationPhoto();
+                    const now = new Date();
+                    const dStr = now.toLocaleDateString('id-ID');
+                    const tStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                    
+                    const newEntry = {
+                        id: `SEC-${Math.random().toString(36).substr(2, 5).toUpperCase()}`,
+                        guardName, tour: selectedTour, shiftCategory: `Shift ${activeShiftBtn}`, timeSlot: selectedTimeSlot, checkpoint: selectedCheckpoint,
+                        photo: photoDataUrl, date: dStr, time: tStr, timestamp: now.getTime()
+                    };
+                    
+                    const newQueue = [...pendingLogs, newEntry];
+                    setPendingLogs(newQueue);
+                    
+                    try { localStorage.setItem('guard_tour_pending_logs', JSON.stringify(newQueue)); } catch(e){}
+                    
+                    if (!isOnline) {
+                        setSuccessMsg('TERSIMPAN LOKAL (OFFLINE)'); playVoice('Disimpan ke memori HP.');
+                    } else {
+                        setSuccessMsg('BERHASIL DISIMPAN!'); playVoice('Data berhasil disimpan.');
+                    }
+                    
+                    setTimeout(() => { 
+                        setSuccessMsg(''); 
+                        setIsSaving(false); 
+                        setSelectedCheckpoint(''); 
+                    }, 1000); 
+                    
+                }, 100); 
+            };
+
+            const clearAllLogs = async () => {
+                if (user && isOnline && db) {
+                    logs.forEach(log => {
+                        db.collection(`artifacts/${appId}/users/${user.uid}/patrol_logs`).doc(log.id).delete().catch(console.error);
+                    });
+                }
+                setPendingLogs([]); localStorage.removeItem('guard_tour_pending_logs');
+                setLogs([]); setActiveShiftBtn(''); setActiveJamBtn(''); setSelectedTour(''); setShowDeleteConfirm(false);
+                setSuccessMsg('SELURUH RIWAYAT DIHAPUS'); setTimeout(() => setSuccessMsg(''), 1500);
+            };
+
+            const shareToWhatsApp = () => {
+                if (displayLogs.length === 0) return;
+                const now = new Date();
+                let message = `*LAPORAN PATROLI GUARD TOUR*\n`;
+                message += `Info Waktu: ${selectedTimeSlot}\nRute: ${selectedTour}\nPetugas: ${guardName}\nTanggal: ${now.toLocaleDateString('id-ID')}\n----------------------------\n`;
+                
+                const currentTourLogs = displayLogs.filter(l => l.tour === selectedTour);
+                if (currentTourLogs.length === 0) message += `Belum ada data.\n`;
+                else currentTourLogs.forEach((log, index) => { message += `${index + 1}. [${log.time}] ${log.checkpoint} ${pendingLogs.find(p => p.id === log.id) ? '(Offline)' : ''}\n`; });
+                
+                message += `----------------------------\n_Foto lampiran tidak dapat dikirim via format teks. Harap gunakan tombol "Buat Excel Aman"_\n`;
+                window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
+            };
+
+            const sendIncidentReportWA = () => {
+                if (!incidentLocation.trim() || !incidentCategory || !incidentDesc.trim()) {
+                    playVoice('Lengkapi form laporan'); setValidationError('Semua kolom wajib diisi!'); setTimeout(() => setValidationError(''), 2500); return;
+                }
+                const now = new Date();
+                let message = `🚨 *LAPORAN KEJADIAN / PENEMUAN* 🚨\n\n`;
+                message += `*Waktu:* ${now.toLocaleDateString('id-ID')} | ${now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}\n`;
+                message += `*Pelapor:* ${guardName}\n*Lokasi:* ${incidentLocation}\n*Kategori:* ${incidentCategory}\n\n`;
+                message += `*Keterangan:*\n${incidentDesc}\n\n_Mohon segera ditindaklanjuti._`;
+                window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
+                setIncidentLocation(''); setIncidentCategory(''); setIncidentDesc('');
+            };
+
+            const compressImageForExcel = (base64Str, maxWidth = 200, quality = 0.3) => {
+                return new Promise((resolve) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        let width = img.width; let height = img.height;
+                        if (width > maxWidth) { height = Math.round((height * maxWidth) / width); width = maxWidth; }
+                        canvas.width = width; canvas.height = height;
+                        const ctx = canvas.getContext('2d'); ctx.drawImage(img, 0, 0, width, height);
+                        resolve(canvas.toDataURL('image/jpeg', quality));
+                    };
+                    img.onerror = () => resolve(base64Str);
+                    img.src = base64Str;
+                });
+            };
+
+            const generateAndLockExcel = async () => {
+                if (displayLogs.length === 0 || isExporting) return;
+                setIsExporting(true);
+                try {
+                    if (!window.ExcelJS) {
+                        if (!isOnline) { setIsExporting(false); setValidationError("BUTUH INTERNET SEKALI UNTUK LOAD SISTEM EXCEL!"); setTimeout(() => setValidationError(''), 4000); return; }
+                        await new Promise((resolve, reject) => {
+                            const script = document.createElement('script');
+                            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js';
+                            script.onload = resolve; script.onerror = reject; document.head.appendChild(script);
+                        });
+                    }
+                    const ExcelJS = window.ExcelJS; const workbook = new ExcelJS.Workbook(); const sheet = workbook.addWorksheet('Laporan Patroli');
+                    const now = new Date(); const dateString = now.toLocaleDateString('id-ID');
+
+                    sheet.addRow(['🔒 DOKUMEN INI DIHASILKAN OTOMATIS OLEH SISTEM. DATA TERKUNCI & TIDAK DAPAT DIEDIT.']);
+                    sheet.mergeCells('A1:I1'); sheet.getCell('A1').font = { bold: true, color: { argb: 'FF9C0006' }, size: 9 }; sheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFC7CE' } }; sheet.getCell('A1').alignment = { horizontal: 'center' };
+                    sheet.addRow(['LAPORAN PATROLI GUARD TOUR']); sheet.mergeCells('A2:I2'); sheet.getCell('A2').font = { bold: true, size: 14 }; sheet.getCell('A2').alignment = { horizontal: 'center' };
+                    sheet.addRow([]);
+                    sheet.addRow(['', 'Nama Petugas:', guardName || '-']); sheet.addRow(['', 'Info Waktu:', selectedTimeSlot || '-']); sheet.addRow(['', 'Rute Patroli:', selectedTour || '-']); sheet.addRow(['', 'Tanggal Laporan:', dateString]); sheet.addRow(['', 'Waktu Cetak:', `${dateString} ${now.toLocaleTimeString('id-ID')}`]);
+                    sheet.addRow([]);
+
+                    for(let i = 4; i <= 8; i++) { sheet.getCell(`B${i}`).font = { bold: true }; sheet.mergeCells(`C${i}:E${i}`); sheet.getCell(`C${i}`).alignment = { horizontal: 'left' }; }
+
+                    const headerRow = sheet.addRow(['NO', 'NAMA PETUGAS', 'KATEGORI', 'SHIFT / JAM (KLIK OTOMATIS)', 'ID LOG', 'STATUS', 'TITIK CHECKPOINT', 'WAKTU SCAN', 'FOTO BUKTI']);
+                    headerRow.font = { bold: true, color: { argb: 'FF375623' } }; headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2EFDA' } }; headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
+
+                    sheet.getColumn(1).width = 5; sheet.getColumn(2).width = 20; sheet.getColumn(3).width = 15; sheet.getColumn(4).width = 30; sheet.getColumn(5).width = 15; sheet.getColumn(6).width = 15; sheet.getColumn(7).width = 25; sheet.getColumn(8).width = 15; sheet.getColumn(9).width = 30;
+
+                    for (let i = 0; i < displayLogs.length; i++) {
+                        const l = displayLogs[i]; const statusText = pendingLogs.find(p => p.id === l.id) ? 'OFFLINE PENDING' : 'SYNCED CLOUD';
+                        const row = sheet.addRow([i + 1, l.guardName, l.shiftCategory || 'Otomatis', l.timeSlot, l.id, statusText, l.checkpoint, l.time, '']);
+                        row.alignment = { vertical: 'middle', horizontal: 'center' };
+                        row.getCell(6).font = { color: { argb: statusText === 'OFFLINE PENDING' ? 'FFC00000' : 'FF0070C0' }, bold: true };
+                        
+                        if (l.photo) {
+                            row.height = 90; const compressedPhoto = await compressImageForExcel(l.photo, 240, 0.3);
+                            const imageId = workbook.addImage({ base64: compressedPhoto, extension: 'jpeg' });
+                            sheet.addImage(imageId, { tl: { col: 8, row: row.number - 1 }, ext: { width: 140, height: 105 }, editAs: 'oneCell' });
+                        } else { row.getCell(9).value = 'TIDAK ADA FOTO'; }
+                    }
+
+                    sheet.eachRow((row, rowNumber) => { if (rowNumber >= 10) { row.eachCell({ includeEmpty: true }, (cell) => { cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } }; }); } });
+                    await sheet.protect('AdminMulia2026', { selectLockedCells: true, selectUnlockedCells: true });
+
+                    const buffer = await workbook.xlsx.writeBuffer();
+                    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                    const safeTourName = selectedTour.replace(/[^a-z0-9]/gi, '_').replace(/_{2,}/g, '_');
+                    const file = new File([blob], `Laporan_Patroli_${safeTourName}_${now.getTime()}.xlsx`, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                    
+                    setReadyFile(file); setIsExporting(false); setShowShareModal(true); playVoice('File Excel sudah siap dibagikan.');
+                } catch (e) { setIsExporting(false); setValidationError('GAGAL MEMBUAT FILE EXCEL!'); setTimeout(() => setValidationError(''), 2500); }
+            };
+
+            const shareGeneratedFile = async () => {
+                if (!readyFile) return;
+                if (navigator.canShare && navigator.canShare({ files: [readyFile] })) {
+                    try {
+                        await navigator.share({ files: [readyFile], title: 'Laporan Patroli Guard Tour', text: `*LAPORAN PATROLI (TERKUNCI)*\nPetugas: ${guardName}\nRute: ${selectedTour}\nTanggal: ${new Date().toLocaleDateString('id-ID')}`});
+                        setSuccessMsg('BERHASIL DIBAGIKAN'); setTimeout(() => setSuccessMsg(''), 3000); setShowShareModal(false);
+                    } catch (e) {}
+                } else { setValidationError("Browser tidak mendukung. Silakan Unduh."); setTimeout(() => setValidationError(''), 3000); }
+            };
+
+            const downloadGeneratedFile = () => {
+                if (!readyFile) return;
+                const url = window.URL.createObjectURL(readyFile); const link = document.createElement("a");
+                link.href = url; link.download = readyFile.name; document.body.appendChild(link); link.click();
+                setTimeout(() => { document.body.removeChild(link); window.URL.revokeObjectURL(url); }, 500);
+                setSuccessMsg('FILE BERHASIL DIUNDUH'); setTimeout(() => setSuccessMsg(''), 3500); setShowShareModal(false);
+            };
+
+            const UIcon = ({ icon, className }) => (
+                <iconify-icon icon={`lucide:${icon}`} class={className}></iconify-icon>
+            );
+
+            // --- LAYAR LOGIN (RESTRICTED ACCESS) ---
+            if (!isAuthenticated) {
+                return (
+                    <div className="min-h-[100dvh] bg-slate-50 flex flex-col items-center justify-center p-4 relative overflow-hidden">
+                        <div className="absolute top-0 left-0 w-full h-64 bg-slate-900 rounded-b-[3rem] shadow-xl z-0"></div>
+                        
+                        <div className="w-full max-w-sm bg-white rounded-3xl shadow-2xl z-10 overflow-hidden border border-slate-100 flex flex-col max-h-[85vh]">
+                            <div className="p-6 pb-4 flex flex-col items-center text-center border-b border-slate-100 bg-slate-50">
+                                <div className="flex flex-col items-center justify-center bg-white p-3 rounded-2xl shadow-lg shadow-black/5 shrink-0 mb-4 border border-slate-100">
+                                    <svg viewBox="0 0 200 150" className="w-16 h-12">
+                                        <defs><clipPath id="logo-clip"><rect x="0" y="4" width="200" height="114" /></clipPath></defs>
+                                        <g clipPath="url(#logo-clip)"><path d="M 75 10 L 35 110 L 115 110 Z" fill="none" stroke="#007A25" strokeWidth="22" strokeLinejoin="miter" strokeMiterlimit="10"/><line x1="133" y1="-10" x2="77" y2="130" stroke="white" strokeWidth="32" /><path d="M 125 10 L 85 110 L 165 110 Z" fill="none" stroke="#007A25" strokeWidth="22" strokeLinejoin="miter" strokeMiterlimit="10"/></g>
+                                        <text x="100" y="145" fontFamily="'Times New Roman', Times, serif" fontWeight="900" fontSize="24" fill="black" textAnchor="middle" letterSpacing="0.05em">MULIA GROUP</text>
+                                    </svg>
+                                </div>
+                                <h1 className="font-black text-xl text-slate-900 uppercase tracking-tight">Otentikasi Petugas</h1>
+                                <p className="text-xs text-slate-500 font-bold mt-1">Cari nama Anda untuk masuk ke sistem.</p>
+                                
+                                {validationError && <div className="mt-3 w-full bg-red-50 border border-red-200 text-red-600 px-3 py-2 rounded-xl text-[10px] font-black uppercase flex items-center justify-center gap-1 shadow-sm shake"><UIcon icon="alert-circle" className="text-lg" />{validationError}</div>}
+                                {successMsg && <div className="mt-3 w-full bg-emerald-50 border border-emerald-200 text-emerald-600 px-3 py-2 rounded-xl text-[10px] font-black uppercase flex items-center justify-center gap-1 shadow-sm"><UIcon icon="check-circle-2" className="text-lg" />{successMsg}</div>}
+                                
+                                <div className="w-full relative mt-4">
+                                    <div className="absolute left-3 top-3 text-slate-400"><UIcon icon="search" className="text-lg" /></div>
+                                    <input type="text" placeholder="Ketik Nama Anda..." value={loginSearch} onChange={(e) => setLoginSearch(e.target.value)} className="w-full bg-white border border-slate-300 pl-10 pr-4 py-2.5 rounded-xl text-[16px] font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-all shadow-inner" />
+                                </div>
+                            </div>
+
+                            <div className="flex-1 overflow-y-auto p-4 bg-slate-50 custom-scrollbar">
+                                {loginSearch.trim() === '' ? (
+                                    <div className="h-full flex flex-col justify-center items-center py-2">
+                                        <div className="bg-white w-full p-5 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden">
+                                            <div className="absolute top-0 left-0 w-1.5 h-full bg-[#007A25]"></div>
+                                            <h3 className="font-black text-sm text-slate-900 uppercase tracking-tight mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
+                                                <UIcon icon="lightbulb" className="text-lg text-[#007A25]" /> Nilai-nilai Inti Mulia:
+                                            </h3>
+                                            <div className="space-y-4 text-left">
+                                                <div>
+                                                    <h4 className="text-xs font-black text-[#007A25] uppercase tracking-widest mb-2 flex items-center gap-1.5">
+                                                        <span className="w-1.5 h-1.5 rounded-full bg-[#007A25]"></span> Innovation
+                                                    </h4>
+                                                    <ul className="text-[11px] text-slate-600 font-bold space-y-2.5 list-none">
+                                                        <li className="flex items-start gap-2">
+                                                            <UIcon icon="check-circle-2" className="text-sm text-[#007A25] opacity-80 mt-0.5 flex-shrink-0" />
+                                                            <span className="leading-snug">Memiliki pemikiran yang efisien, efektif, kreatif, dan inovatif</span>
+                                                        </li>
+                                                        <li className="flex items-start gap-2">
+                                                            <UIcon icon="check-circle-2" className="text-sm text-[#007A25] opacity-80 mt-0.5 flex-shrink-0" />
+                                                            <span className="leading-snug">Memiliki persistensi untuk selalu belajar</span>
+                                                        </li>
+                                                        <li className="flex items-start gap-2">
+                                                            <UIcon icon="check-circle-2" className="text-sm text-[#007A25] opacity-80 mt-0.5 flex-shrink-0" />
+                                                            <span className="leading-snug">Memiliki jiwa kompetitif dan terbuka terhadap perubahan</span>
+                                                        </li>
+                                                    </ul>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ) : filteredRoster.length === 0 ? (
+                                    <div className="text-center py-10 text-slate-400 font-bold text-xs uppercase">Nama tidak ditemukan</div>
+                                ) : (
+                                    <div className="grid grid-cols-1 gap-1.5">
+                                    {filteredRoster.map((name, idx) => (
+                                        <button key={idx} onClick={() => handleLogin(name)} className="flex items-center justify-between p-3 bg-white border border-slate-200 rounded-xl hover:bg-blue-50 active:scale-[0.98] transition-all group text-left shadow-sm">
+                                            <div className="flex items-center gap-3">
+                                                <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500">
+                                                    <UIcon icon="user" className="text-lg" />
+                                                </div>
+                                                <span className="font-bold text-sm text-slate-700">{name}</span>
+                                            </div>
+                                            <UIcon icon="arrow-right" className="text-lg text-slate-300" />
+                                        </button>
+                                    ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="p-3 bg-white border-t border-slate-100 text-center">
+                                <button onClick={() => setShowAdminModal(true)} className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-700 transition-colors py-2 px-4 rounded-lg hover:bg-slate-50">
+                                    <UIcon icon="lock" className="text-sm" /> Admin: Kelola Anggota
+                                </button>
+                            </div>
+                        </div>
+
+                        {showAdminModal && (
+                            <div className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-6">
+                                <div className="bg-white w-full max-w-sm rounded-[2rem] p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto custom-scrollbar">
+                                    <button onClick={() => {setShowAdminModal(false); setAdminPassInput(''); setNewGuardInput(''); setGuardToDelete(''); setQrTextInput(''); setGeneratedQrUrl('');}} className="absolute top-4 right-4 p-1.5 text-slate-400 hover:bg-slate-100 rounded-full">
+                                        <UIcon icon="x" className="text-xl" />
+                                    </button>
+                                    
+                                    <div className="w-12 h-12 bg-slate-900 text-white rounded-2xl flex items-center justify-center mb-4 shadow-lg mx-auto">
+                                        <UIcon icon="shield-alert" className="text-2xl" />
+                                    </div>
+                                    <h3 className="font-black text-center text-lg text-slate-900 leading-tight uppercase tracking-tight mb-1">Panel Control Admin</h3>
+                                    <p className="text-[10px] text-center text-slate-500 font-bold mb-4">Akses sistem dilindungi sandi utama.</p>
+
+                                    <div className="space-y-4">
+                                        <div>
+                                            <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest mb-1 block">Password Admin</label>
+                                            <div className="relative">
+                                                <div className="absolute left-3 top-2.5 text-slate-400"><UIcon icon="key-round" className="text-lg"/></div>
+                                                <input type="password" value={adminPassInput} onChange={e => setAdminPassInput(e.target.value)} placeholder="Masukkan Password..." className="w-full bg-slate-50 border border-slate-200 pl-9 pr-3 py-2 rounded-xl text-[16px] font-bold focus:outline-none focus:border-slate-500" />
+                                            </div>
+                                        </div>
+
+                                        <hr className="border-slate-100" />
+
+                                        <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                                            <label className="text-[9px] font-black text-blue-600 uppercase tracking-widest mb-2 block">1. Tambah Anggota Baru</label>
+                                            <div className="relative mb-2">
+                                                <div className="absolute left-3 top-2.5 text-slate-400"><UIcon icon="user" className="text-lg" /></div>
+                                                <input type="text" value={newGuardInput} onChange={e => setNewGuardInput(e.target.value)} placeholder="Nama Lengkap..." className="w-full bg-white border border-slate-200 pl-9 pr-3 py-2 rounded-xl text-[16px] font-bold focus:outline-none focus:border-slate-500" />
+                                            </div>
+                                            <button onClick={handleAdminAddGuard} className="w-full py-2 bg-slate-900 text-white rounded-xl font-black text-[10px] uppercase tracking-widest shadow-md active:scale-95 transition-all">
+                                                Simpan Anggota
+                                            </button>
+                                        </div>
+
+                                        <div className="bg-red-50/50 p-3 rounded-2xl border border-red-100">
+                                            <label className="text-[9px] font-black text-red-600 uppercase tracking-widest mb-2 block">2. Hapus Anggota</label>
+                                            <select value={guardToDelete} onChange={e => setGuardToDelete(e.target.value)} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-[14px] font-bold outline-none cursor-pointer mb-2 text-slate-700">
+                                                <option value="">-- Pilih Anggota yg Dihapus --</option>
+                                                {guardRoster.map((name, idx) => (
+                                                    <option key={idx} value={name}>{name}</option>
+                                                ))}
+                                            </select>
+                                            <button onClick={handleAdminDeleteGuard} className="w-full py-2 bg-red-600 text-white rounded-xl font-black text-[10px] uppercase tracking-widest shadow-md active:scale-95 transition-all flex items-center justify-center gap-1">
+                                                <UIcon icon="user-x" className="text-sm" /> Hapus Anggota
+                                            </button>
+                                        </div>
+
+                                        <div className="bg-emerald-50/50 p-3 rounded-2xl border border-emerald-100">
+                                            <label className="text-[9px] font-black text-emerald-700 uppercase tracking-widest mb-2 block">3. Buat QR Checkpoint Baru</label>
+                                            <div className="relative mb-2">
+                                                <div className="absolute left-3 top-2.5 text-slate-400"><UIcon icon="map-pin" className="text-lg" /></div>
+                                                <input type="text" value={qrTextInput} onChange={e => setQrTextInput(e.target.value)} placeholder="Contoh: POS 1 BARAT / PARKING P2..." className="w-full bg-white border border-slate-200 pl-9 pr-3 py-2 rounded-xl text-[15px] font-bold uppercase focus:outline-none focus:border-slate-500" />
+                                            </div>
+                                            <button onClick={handleAdminGenerateQR} className="w-full py-2 bg-emerald-600 text-white rounded-xl font-black text-[10px] uppercase tracking-widest shadow-md active:scale-95 transition-all flex items-center justify-center gap-1">
+                                                <UIcon icon="qr-code" className="text-sm" /> Generate QR Code
+                                            </button>
+
+                                            <div ref={qrContainerRef} className="hidden"></div>
+
+                                            {generatedQrUrl && (
+                                                <div className="mt-4 bg-white p-4 rounded-xl border border-emerald-100 flex flex-col items-center justify-center shadow-inner animate-fadeIn">
+                                                    <img src={generatedQrUrl} alt="Generated Barcode Checkpoint" className="w-40 h-40 object-contain border border-slate-100 p-1" />
+                                                    <span className="text-[10px] font-black text-slate-800 uppercase mt-2 text-center truncate w-full px-1">{qrTextInput}</span>
+                                                    <a href={generatedQrUrl} download={`QR_Checkpoint_${qrTextInput.replace(/[^a-z0-9]/gi, '_').toUpperCase()}.jpeg`} className="w-full mt-3 py-2 bg-slate-900 text-white text-center font-black text-[10px] uppercase tracking-wider rounded-lg flex items-center justify-center gap-1 active:scale-95 transition-transform shadow-md">
+                                                        <UIcon icon="download" className="text-sm" /> Unduh Gambar QR
+                                                    </a>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                );
+            }
+
+            // --- MAIN APPLICATION UI ---
+            return (
+                <div className="min-h-[100dvh] bg-slate-50 text-slate-900 flex flex-col">
+                    <header className="bg-slate-900 text-white p-4 sticky top-0 z-50 shadow-md border-b border-slate-700 pb-safe">
+                        <div className="max-w-md mx-auto flex flex-col gap-3">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-3">
+                                    <div className="flex flex-col items-center justify-center bg-white px-2 py-1.5 rounded-xl shadow-lg shrink-0">
+                                        <svg viewBox="0 0 200 150" className="w-10 h-7">
+                                            <defs><clipPath id="logo-clip"><rect x="0" y="4" width="200" height="114" /></clipPath></defs>
+                                            <g clipPath="url(#logo-clip)"><path d="M 75 10 L 35 110 L 115 110 Z" fill="none" stroke="#007A25" strokeWidth="22" strokeLinejoin="miter" strokeMiterlimit="10"/><line x1="133" y1="-10" x2="77" y2="130" stroke="white" strokeWidth="32" /><path d="M 125 10 L 85 110 L 165 110 Z" fill="none" stroke="#007A25" strokeWidth="22" strokeLinejoin="miter" strokeMiterlimit="10"/></g>
+                                            <text x="100" y="145" fontFamily="'Times New Roman', Times, serif" fontWeight="900" fontSize="24" fill="black" textAnchor="middle" letterSpacing="0.05em">MULIA GROUP</text>
+                                        </svg>
+                                    </div>
+                                    <div>
+                                        <h1 className="font-extrabold tracking-tighter text-base leading-none uppercase">Guard Tour Pro</h1>
+                                        <p className="text-[9px] text-slate-400 font-bold tracking-[0.2em] mt-1 uppercase">System by P&Zi</p>
+                                    </div>
+                                </div>
+                                <div className={`px-2 py-1 rounded-full flex items-center border ${isOnline ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-400' : 'bg-red-500/20 border-red-500/30 text-red-400'}`}>
+                                    <UIcon icon={isOnline ? 'wifi' : 'wifi-off'} className="text-sm" />
+                                </div>
+                            </div>
+
+                            <div className="flex bg-slate-800 p-1 rounded-xl border border-slate-700">
+                                <button onClick={() => setActiveTab('patrol')} className={`flex-1 px-2.5 py-1.5 text-[10px] font-black rounded-lg transition-all ${activeTab === 'patrol' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400'}`}>PATROL</button>
+                                <button onClick={() => setActiveTab('berkas')} className={`flex-1 px-2.5 py-1.5 text-[10px] font-black rounded-lg transition-all ${activeTab === 'berkas' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400'}`}>LOGS {pendingLogs.length > 0 && `(${pendingLogs.length})`}</button>
+                                <button onClick={() => setActiveTab('lapor')} className={`flex-1 px-2.5 py-1.5 text-[10px] font-black rounded-lg transition-all ${activeTab === 'lapor' ? 'bg-red-600 text-white shadow-md' : 'text-slate-400'}`}>LAPOR</button>
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="flex-1 max-w-md w-full mx-auto p-4 pb-28 overflow-y-auto custom-scrollbar">
+                        {!isOnline && <div className="mb-4 bg-orange-50 border border-orange-200 text-orange-800 px-4 py-3 rounded-xl text-[10px] font-bold uppercase flex items-start gap-3 shadow-sm"><UIcon icon="wifi-off" className="text-xl flex-shrink-0 text-orange-500 mt-0.5" /><p>Sinyal terputus. Mode Offline Active. Anda tetap bisa melakukan patroli.</p></div>}
+                        {validationError && <div className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-sm shake"><UIcon icon="alert-circle" className="text-xl flex-shrink-0 text-red-500" /><span>{validationError}</span></div>}
+                        {successMsg && (activeTab === 'lapor' || activeTab === 'patrol') && <div className="mb-4 bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-sm"><UIcon icon="check-circle-2" className="text-xl flex-shrink-0 text-emerald-500" /><span>{successMsg}</span></div>}
+
+                        <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-200 mb-4 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                                <div className="bg-blue-50 p-2.5 rounded-xl text-blue-600 border border-blue-100"><UIcon icon="shield-check" className="text-xl" /></div>
+                                <div>
+                                    <label className="text-[9px] font-black text-slate-400 uppercase block tracking-widest mb-0.5">Petugas Active</label>
+                                    <span className="text-sm font-black text-slate-900 uppercase tracking-tight">{guardName}</span>
+                                </div>
+                            </div>
+                            <button onClick={handleLogout} className="p-2 bg-red-50 text-red-600 rounded-xl active:bg-red-100 transition-colors flex items-center gap-1.5 border border-red-100">
+                                <UIcon icon="log-out" className="text-sm" /> <span className="text-[9px] font-black uppercase">Ganti</span>
+                            </button>
+                        </div>
+
+                        {activeTab === 'patrol' && (
+                            <div className="space-y-4">
+                                <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                                    
+                                    <div className="space-y-3.5 border-b border-slate-100 pb-4">
+                                        <div className="flex items-center gap-1.5 text-slate-500">
+                                            <UIcon icon="calendar-clock" className="text-base" />
+                                            <label className="text-[11px] font-black uppercase tracking-wider">Jadwal Shift / Jam / Tanggal</label>
+                                        </div>
+
+                                        <div>
+                                            <span className="text-[9px] font-black text-slate-400 uppercase block mb-1.5">1. Pilih Shift Kerja:</span>
+                                            <div className="grid grid-cols-3 gap-2">
+                                                {Object.keys(AUTOMATIC_SHIFT_DATA).map((shiftName) => (
+                                                    <button key={shiftName} type="button" onClick={() => { setActiveShiftBtn(shiftName); setActiveJamBtn(''); }} className={`py-2 px-1 text-center rounded-xl font-black text-xs uppercase border transition-all ${activeShiftBtn === shiftName ? 'bg-blue-600 border-blue-600 text-white shadow-md shadow-blue-100 scale-[1.02]' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'}`}>
+                                                        {shiftName}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        {activeShiftBtn && (
+                                            <div className="bg-slate-50/50 p-2.5 rounded-2xl border border-slate-100/80 animate-fadeIn">
+                                                <span className="text-[9px] font-black text-blue-600 uppercase block mb-1.5">2. Pilih Jam Patroli ({activeShiftBtn}):</span>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    {AUTOMATIC_SHIFT_DATA[activeShiftBtn].map((jamText) => (
+                                                        <button key={jamText} type="button" onClick={() => setActiveJamBtn(jamText)} className={`py-2 px-1.5 text-center rounded-lg font-bold text-[11px] border transition-all truncate ${activeJamBtn === jamText ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+                                                            {jamText}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div>
+                                            <span className="text-[9px] font-black text-slate-400 uppercase block mb-1.5">3. Atur Tanggal Dokumen:</span>
+                                            <div className="grid grid-cols-2 gap-2 mb-2">
+                                                <button type="button" onClick={() => setActiveTanggalBtn('Hari Ini')} className={`py-2 px-1 text-center rounded-xl font-bold text-xs border transition-all ${activeTanggalBtn === 'Hari Ini' ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                                                    Hari Ini ({new Date().toLocaleDateString('id-ID', {day:'numeric', month:'short'})})
+                                                </button>
+                                                <button type="button" onClick={() => setActiveTanggalBtn('Manual')} className={`py-2 px-1 text-center rounded-xl font-bold text-xs border transition-all ${activeTanggalBtn === 'Manual' ? 'bg-orange-500 border-orange-500 text-white shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                                                    Ketik Manual
+                                                </button>
+                                            </div>
+                                            {activeTanggalBtn === 'Manual' && (
+                                                <input type="text" value={manualTanggalInput} onChange={(e) => setManualTanggalInput(e.target.value)} placeholder="Ketik Tanggal... (Contoh: 12 Juni)" className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold placeholder-slate-300 outline-none focus:border-slate-400" />
+                                            )}
+                                        </div>
+
+                                        {selectedTimeSlot && (
+                                            <div className="bg-blue-50/50 border border-blue-100 rounded-xl px-3 py-1.5 text-[10px] font-bold text-blue-700 flex items-center gap-1.5">
+                                                <UIcon icon="check" className="text-sm" /> Terpilih: {selectedTimeSlot}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="grid grid-cols-1 gap-3">
+                                        <div>
+                                            <label className="text-[10px] font-black text-slate-500 uppercase mb-2 block tracking-widest">Rute Penugasan</label>
+                                            <select value={selectedTour} onChange={(e) => setSelectedTour(e.target.value)} className={`w-full px-3 py-2.5 bg-slate-50 border rounded-xl text-[16px] font-bold outline-none cursor-pointer ${!selectedTour ? 'text-slate-400' : 'text-slate-700'} ${!selectedTour && validationError ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}>
+                                                <option value="" disabled hidden>-- Pilih Rute Patroli --</option>
+                                                {Object.keys(TOUR_OPTIONS).map(k => <option key={k} value={k}>{k}</option>)}
+                                            </select>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="pt-1">
+                                        <label className="text-[10px] font-black text-slate-500 uppercase mb-2 block tracking-widest">Checkpoint Terdeteksi</label>
+                                        <div className={`flex items-center justify-between px-4 py-2.5 rounded-xl border text-sm font-bold ${selectedCheckpoint ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-inner' : 'bg-slate-50 border-slate-200 text-slate-400'}`}>
+                                            <div className="flex items-center gap-2 truncate"><UIcon icon="scan" className="text-lg flex-shrink-0" /> <span className="truncate uppercase">{selectedCheckpoint || 'MENUNGGU SCAN'}</span></div>
+                                            {selectedCheckpoint && <button onClick={() => setSelectedCheckpoint('')} className="p-1 active:bg-emerald-100 rounded-full"><UIcon icon="x" className="text-lg" /></button>}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="bg-slate-900 rounded-[2rem] overflow-hidden relative aspect-[4/3] shadow-2xl border-4 border-white">
+                                    {cameraError ? (
+                                        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-800 text-white">
+                                            <UIcon icon="alert-circle" className="text-4xl text-red-500 mb-2" />
+                                            <p className="text-xs font-semibold px-4 leading-relaxed">{cameraError}</p>
+                                            <button type="button" onClick={startCamera} className="mt-4 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition-transform active:scale-95">
+                                                Muat Ulang Kamera
+                                            </button>
+                                        </div>
+                                    ) : <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover opacity-90" />}
+                                    
+                                    {isCapturing && <div className="absolute inset-0 bg-white z-50 opacity-100 transition-opacity duration-75"></div>}
+
+                                    {selectedCheckpoint && !successMsg && <div className="absolute bottom-4 left-0 right-0 flex justify-center z-30"><span className="bg-black/60 backdrop-blur-md text-white px-4 py-2 rounded-full text-[10px] font-bold uppercase tracking-widest border border-white/20 flex items-center gap-2"><UIcon icon="camera" className="text-sm" /> Arahkan Kamera Ke Lokasi</span></div>}
+                                    {isScanningQR && !cameraError && <button onClick={toggleFlash} className={`absolute top-4 right-4 z-30 p-3 rounded-full shadow-lg ${isFlashOn ? 'bg-yellow-400 text-slate-900' : 'bg-black/50 text-white'}`}><UIcon icon={isFlashOn ? 'zap' : 'zap-off'} className="text-2xl" /></button>}
+                                    {isScanningQR && <div className="absolute inset-0 bg-black/20 flex flex-col items-center justify-center pointer-events-none"><div className="w-56 h-56 border-2 border-blue-400 rounded-3xl relative overflow-hidden"><div className="absolute top-0 w-full h-1 bg-blue-400 shadow-[0_0_15px_cyan] animate-scan-line"></div></div><p className="mt-6 text-white text-[10px] font-black bg-blue-600 px-6 py-2 rounded-full uppercase tracking-widest">Scanning QR...</p></div>}
+                                    
+                                    {successMsg && activeTab === 'patrol' && <div className="absolute inset-0 bg-emerald-500/80 backdrop-blur-md flex flex-col items-center justify-center z-50 transition-all"><div className="bg-white px-8 py-6 rounded-[2.5rem] shadow-2xl flex flex-col items-center gap-3"><UIcon icon="check-circle-2" className="text-5xl text-emerald-500" /><span className="font-black text-slate-900 text-sm uppercase text-center">{successMsg}</span></div></div>}
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-3">
+                                    {!selectedCheckpoint ? (
+                                        <button onClick={handleToggleScan} className={`flex items-center justify-center gap-3 py-4 rounded-2xl font-black text-sm shadow-xl transition-all active:scale-95 ${isScanningQR ? 'bg-red-500 text-white' : 'bg-slate-900 text-white'}`}><UIcon icon="qr-code" className="text-xl" />{isScanningQR ? 'BATAL SCAN' : 'SCAN QR LOKASI'}</button>
+                                    ) : (
+                                        <button onClick={handleSavePatrol} disabled={isSaving} className="flex flex-col items-center justify-center gap-1 py-4 bg-emerald-600 text-white rounded-2xl shadow-2xl active:scale-95 transition-all">
+                                            <div className="flex items-center gap-2 font-black text-lg"><UIcon icon="save" className="text-2xl" /> SIMPAN DATA PATROLI</div>
+                                            <span className="text-[10px] font-bold text-emerald-100 uppercase tracking-widest flex items-center gap-1">
+                                                <UIcon icon={isOnline ? 'cloud' : 'hard-drive'} className="text-sm" /> {isOnline ? 'Simpan Otomatis Ke Cloud' : 'Disimpan ke Memori HP'}
+                                            </span>
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        {activeTab === 'berkas' && (
+                            <div className="space-y-4 relative">
+                                {isExporting && (
+                                    <div className="absolute inset-0 bg-slate-50/80 backdrop-blur-sm z-10 flex flex-col items-center justify-center rounded-2xl">
+                                        <UIcon icon="loader-2" className="text-4xl text-emerald-600 animate-spin mb-3" />
+                                        <span className="text-xs font-black text-slate-800 uppercase tracking-widest text-center mt-2 leading-relaxed">Mengkompresi Foto<br/>& Memproses Excel...</span>
+                                    </div>
+                                )}
+
+                                <div className="bg-slate-900 rounded-2xl p-5 text-white flex justify-between items-center shadow-lg border border-slate-800 relative overflow-hidden">
+                                    <div>
+                                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Total Patroli Anda</p>
+                                        <h2 className="text-3xl font-black flex items-end gap-2">{stats.total} <span className="text-xs font-normal text-slate-500 lowercase tracking-normal mb-1">entry</span></h2>
+                                    </div>
+                                    <div className="text-right flex flex-col gap-1">
+                                        <div><p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Hari Ini</p><h2 className="text-xl font-bold text-emerald-400 leading-none">{stats.today}</h2></div>
+                                        {stats.pending > 0 && <div className="bg-orange-500/20 border border-orange-500/50 px-2 py-1 rounded-md mt-1 animate-pulse"><p className="text-[8px] font-black text-orange-400 uppercase tracking-widest text-right">Belum Sync: {stats.pending}</p></div>}
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2">
+                                    <button onClick={generateAndLockExcel} disabled={displayLogs.length === 0 || isExporting} className="flex items-center justify-center gap-2 py-3.5 bg-slate-800 text-white rounded-2xl font-black text-[10px] shadow-lg disabled:opacity-50 active:scale-95 border border-slate-700">
+                                        <UIcon icon="lock" className="text-sm text-emerald-400" /> BUAT EXCEL AMAN
+                                    </button>
+                                    <button onClick={shareToWhatsApp} disabled={displayLogs.length === 0} className="flex items-center justify-center gap-2 py-3.5 bg-emerald-600 text-white rounded-2xl font-black text-[10px] shadow-lg active:bg-emerald-700 active:scale-95">
+                                        <UIcon icon="message-square" className="text-sm" /> SHARE TEKS WA
+                                    </button>
+                                </div>
+                                
+                                {successMsg && activeTab === 'berkas' && <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-sm"><UIcon icon="check-circle-2" className="text-xl flex-shrink-0 text-emerald-500" /><span>{successMsg}</span></div>}
+
+                                <div className="space-y-3">
+                                    {displayLogs.length === 0 ? <div className="py-24 text-center text-slate-300 bg-white rounded-[2.5rem] border-2 border-dashed border-slate-100"><UIcon icon="bar-chart-3" className="text-5xl mx-auto mb-3 opacity-20" /><p className="text-xs font-black uppercase tracking-widest">Belum Ada Riwayat Laporan</p></div> : 
+                                        displayLogs.map(log => {
+                                            const isPending = pendingLogs.find(p => p.id === log.id);
+                                            return (
+                                            <div key={log.id} className={`bg-white rounded-[1.5rem] border p-4 flex gap-4 shadow-sm relative ${isPending ? 'border-orange-200 bg-orange-50/30' : 'border-slate-100'}`}>
+                                                {isPending && <div className="absolute -top-2 -right-2 bg-orange-500 text-white text-[8px] font-black px-2 py-1 rounded-full shadow-md flex items-center gap-1 animate-pulse"><UIcon icon="wifi-off" className="text-[10px]" /> TERTUNDA</div>}
+                                                
+                                                {log.photo ? (
+                                                    <div onClick={() => setViewPhotoUrl(log.photo)} className="w-16 h-16 rounded-2xl flex-shrink-0 border-2 border-slate-200 overflow-hidden relative cursor-pointer active:scale-95 transition-transform">
+                                                        <img srcsrc={log.photo} alt="Lokasi" className="w-full h-full object-cover" /><div className="absolute bottom-0 right-0 bg-black/60 p-1 rounded-tl-lg"><UIcon icon="camera" className="text-xs text-white" /></div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="w-14 h-14 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-500 flex-shrink-0 border border-emerald-100"><UIcon icon="check-circle-2" className="text-3xl" /></div>
+                                                )}
+                                                <div className="flex-1 min-w-0 flex flex-col justify-center">
+                                                    <div className="flex justify-between items-start"><span className="text-[9px] font-black text-blue-600 truncate uppercase bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">{log.tour}</span><span className="text-[9px] font-mono text-slate-300 uppercase">Ref: {log.id.slice(4)}</span></div>
+                                                    <h3 className="font-black text-sm truncate mt-1 text-slate-800 uppercase leading-tight tracking-tight">{log.checkpoint}</h3>
+                                                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[9px] text-slate-500 font-bold">
+                                                        <span className="flex items-center gap-1 bg-slate-50 px-2 py-0.5 rounded-lg border border-slate-100 truncate max-w-[100px]"><UIcon icon="user" className="text-xs" /> {log.guardName}</span>
+                                                        <span className="flex items-center gap-1 text-slate-900 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100 shadow-sm"><UIcon icon="clock" className="text-xs" /> {log.time}</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )})}
+                                </div>
+                                {displayLogs.length > 0 && <button onClick={() => setShowDeleteConfirm(true)} className="w-full mt-4 flex items-center justify-center gap-2 py-3.5 bg-red-50 text-red-600 rounded-2xl font-black text-[10px] uppercase tracking-widest border border-red-100 active:bg-red-100 active:scale-95"><UIcon icon="trash-2" className="text-sm" /> Hapus Riwayat Patroli Saya</button>}
+                            </div>
+                        )}
+
+                        {activeTab === 'lapor' && (
+                            <div className="space-y-4">
+                                <div className="bg-red-600 rounded-2xl p-5 text-white shadow-lg border border-red-700 relative overflow-hidden">
+                                    <UIcon icon="alert-triangle" className="text-9xl absolute -bottom-4 -right-4 opacity-10" />
+                                    <div className="relative z-10 flex items-start gap-3"><UIcon icon="megaphone" className="text-3xl text-red-200 flex-shrink-0" /><div><h2 className="text-lg font-black tracking-tight leading-tight uppercase">Formulir Pelaporan Cepat</h2><p className="text-[10px] text-red-100 font-bold uppercase tracking-widest mt-1 opacity-90">Kirim laporan insiden darurat atau penemuan langsung via WhatsApp.</p></div></div>
+                                </div>
+                                <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                                    <div><label className="text-[10px] font-black text-slate-500 uppercase mb-2 block tracking-widest">Kategori Kejadian</label><select value={incidentCategory} onChange={(e) => setIncidentCategory(e.target.value)} className={`w-full px-3 py-2.5 bg-slate-50 border rounded-xl text-[16px] font-bold outline-none cursor-pointer ${!incidentCategory ? 'text-slate-400' : 'text-slate-900'} ${!incidentCategory && validationError ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}><option value="" disabled hidden>-- Pilih Kategori Insiden --</option>{INCIDENT_CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}</select></div>
+                                    <div><label className="text-[10px] font-black text-slate-500 uppercase mb-2 block tracking-widest">Lokasi Kejadian</label><div className="relative"><div className="absolute left-3 top-3 text-slate-400"><UIcon icon="map-pin" className="text-lg" /></div><input type="text" value={incidentLocation} onChange={(e) => setIncidentLocation(e.target.value)} placeholder="Contoh: Lantai 2 Dekat Toilet..." className={`w-full pl-10 pr-4 py-2.5 bg-slate-50 border rounded-xl text-[16px] font-semibold outline-none resize-none focus:ring-2 focus:ring-red-500/20 ${!incidentLocation.trim() && validationError ? 'border-red-400 bg-red-50' : 'border-slate-200'}`} /></div></div>
+                                    <div><label className="text-[10px] font-black text-slate-500 uppercase mb-2 block tracking-widest">Keterangan / Kronologi</label><textarea value={incidentDesc} onChange={(e) => setIncidentDesc(e.target.value)} placeholder="Ceritakan detail kejadian dengan jelas..." rows="4" className={`w-full px-4 py-3 bg-slate-50 border rounded-xl text-[16px] font-semibold outline-none resize-none focus:ring-2 focus:ring-red-500/20 custom-scrollbar ${!incidentDesc.trim() && validationError ? 'border-red-400 bg-red-50' : 'border-slate-200'}`} ></textarea></div>
+                                </div>
+                                <button onClick={sendIncidentReportWA} className="w-full flex items-center justify-center gap-2 py-4 bg-emerald-600 text-white rounded-2xl font-black text-sm shadow-xl active:bg-emerald-700 active:scale-95 transition-all"><UIcon icon="send" className="text-xl" /> KIRIM LAPORAN KE WHATSAPP</button>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* NAVBAR BAWAH */}
+                    <nav className="bg-white/95 backdrop-blur-xl border-t border-slate-200 p-3 flex gap-2 z-[60] shadow-[0_-10px_25px_rgba(0,0,0,0.05)] pb-safe">
+                        <button onClick={() => setActiveTab('patrol')} className={`flex-1 flex flex-col items-center py-2.5 rounded-2xl transition-all ${activeTab === 'patrol' ? 'bg-slate-900 text-white shadow-2xl' : 'text-slate-400 hover:bg-slate-50'}`}><UIcon icon="map-pin" className="text-xl mb-1" /><span className="text-[9px] font-black uppercase tracking-tighter">Patroli</span></button>
+                        <button onClick={() => setActiveTab('berkas')} className={`flex-1 flex flex-col items-center py-2.5 rounded-2xl transition-all ${activeTab === 'berkas' ? 'bg-slate-900 text-white shadow-2xl' : 'text-slate-400 hover:bg-slate-50'}`}><div className="relative"><UIcon icon="hard-drive" className="text-xl mb-1" />{displayLogs.length > 0 && <span className="absolute -top-1 -right-2 bg-blue-600 text-white text-[8px] font-black w-4 h-4 rounded-full flex items-center justify-center border-2 border-white">{displayLogs.length}</span>}</div><span className="text-[9px] font-black uppercase tracking-tighter">Riwayat</span></button>
+                        <button onClick={() => setActiveTab('lapor')} className={`flex-1 flex flex-col items-center py-2.5 rounded-2xl transition-all ${activeTab === 'lapor' ? 'bg-red-600 text-white shadow-2xl' : 'text-slate-400 hover:bg-slate-50 hover:text-red-600'}`}><UIcon icon="alert-triangle" className="text-xl mb-1" /><span className="text-[9px] font-black uppercase tracking-tighter">Lapor</span></button>
+                    </nav>
+
+                    {showShareModal && readyFile && (
+                        <div className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-6">
+                            <div className="bg-white w-full max-w-sm rounded-[2.5rem] p-6 text-center shadow-2xl">
+                                <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4 shadow-inner"><UIcon icon="lock" className="text-3xl" /></div>
+                                <h3 className="font-black text-xl text-slate-900 leading-tight">File Ringan & Terkunci!</h3>
+                                <p className="text-xs text-slate-500 mt-2 font-bold leading-relaxed px-4">Dokumen telah diamankan dan foto telah dikompresi. Silakan bagikan laporan ini.</p>
+                                <div className="flex flex-col gap-3 mt-8">
+                                    <button onClick={shareGeneratedFile} className="w-full flex items-center justify-center gap-2 py-4 bg-emerald-600 text-white rounded-2xl font-black text-sm shadow-xl active:bg-emerald-700 active:scale-95 transition-all"><UIcon icon="share-2" className="text-xl" /> BAGIKAN VIA APLIKASI (WA)</button>
+                                    <button onClick={downloadGeneratedFile} className="w-full flex items-center justify-center gap-2 py-3.5 bg-slate-100 text-slate-700 rounded-2xl font-black text-xs active:bg-slate-200 transition-all"><UIcon icon="download" className="text-sm" /> Atau Unduh ke HP</button>
+                                    <button onClick={() => setShowShareModal(false)} className="mt-2 text-[10px] font-black text-slate-400 uppercase tracking-widest active:text-slate-600 p-2">Tutup Peringatan</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {viewPhotoUrl && (
+                        <div className="fixed inset-0 z-[110] bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-4">
+                            <button onClick={() => setViewPhotoUrl(null)} className="absolute top-6 right-6 p-2 bg-white/10 text-white rounded-full active:bg-white/20 transition-all"><UIcon icon="x" className="text-2xl" /></button>
+                            <img src={viewPhotoUrl} alt="Foto Lokasi Full" className="w-full max-w-sm rounded-xl border-2 border-slate-700 shadow-2xl" />
+                            <p className="text-white text-xs mt-4 font-bold tracking-widest uppercase opacity-70">Bukti Lokasi</p>
+                        </div>
+                    )}
+
+                    {showDeleteConfirm && (
+                        <div className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-6">
+                            <div className="bg-white w-full max-w-xs rounded-[2.5rem] p-8 text-center shadow-2xl">
+                                <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4"><UIcon icon="alert-circle" className="text-3xl" /></div>
+                                <h3 className="font-black text-xl text-slate-900 leading-tight">Konfirmasi Hapus?</h3>
+                                <p className="text-xs text-slate-500 mt-2 font-bold uppercase tracking-tighter">Seluruh riwayat patroli Anda akan dihapus permanen dari Cloud & HP.</p>
+                                <div className="grid grid-cols-2 gap-3 mt-8">
+                                    <button onClick={() => setShowDeleteConfirm(false)} className="py-3.5 bg-slate-100 text-slate-600 rounded-2xl font-black text-xs uppercase tracking-widest active:scale-95 transition-all">Batal</button>
+                                    <button onClick={clearAllLogs} className="py-3.5 bg-red-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-lg shadow-red-200 active:scale-95 transition-all">Ya, Hapus</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
