@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Guard Tour Pro - Mulia Group</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        /* CSS UNIT CETAK: Mengatur layout kertas stiker A4 saat diprint */
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #area-cetak-massal, #area-cetak-massal * {
+                visibility: visible;
+            }
+            #area-cetak-massal {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                display: grid;
+                grid-template-columns: repeat(3, 1fr); /* Membagi kertas menjadi 3 kolom stiker */
+                gap: 20px;
+                padding: 10px;
+                background: white;
+            }
+            .qr-print-card {
+                page-break-inside: avoid;
+                border: 2px dashed #1e293b; /* Garis batas potong stiker */
+                padding: 15px;
+                text-align: center;
+                background: white;
+                border-radius: 6px;
+            }
+            .qr-print-card img {
+                margin: 0 auto;
+                display: block;
+            }
+            .no-print {
+                display: none !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col no-print">
+
+    <header class="bg-blue-900 text-white shadow-md p-4 sticky top-0 z-50 flex justify-between items-center no-print">
+        <div class="flex items-center gap-3">
+            <i class="fa-solid fa-shield-halved text-2xl text-amber-400"></i>
+            <div>
+                <h1 class="text-lg font-bold tracking-wide">GUARD TOUR PRO</h1>
+                <p class="text-xs text-slate-300">Mulia Group System</p>
+            </div>
+        </div>
+        <div class="bg-blue-800 px-3 py-1 rounded-full text-xs font-semibold text-amber-300">
+            <i class="fa-solid fa-user-gear mr-1"></i> Admin Mode
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-4xl w-full mx-auto p-4 md:p-6 space-y-6 no-print mb-24">
+        
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="bg-slate-50 border-b border-slate-200 p-4 flex items-center gap-2">
+                <i class="fa-solid fa-qrcode text-blue-900 text-lg"></i>
+                <h2 class="font-bold text-slate-700 text-sm md:text-base tracking-wide uppercase">3. Buat QR Checkpoint Baru</h2>
+            </div>
+            
+            <div class="p-4 md:p-6 space-y-6">
+                <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-4">
+                    <h3 class="text-sm font-bold text-slate-700 flex items-center gap-2">
+                        <span class="w-2 h-2 bg-emerald-500 rounded-full"></span> Input Nama Lokasi Patroli
+                    </h3>
+                    <div class="flex flex-col md:flex-row gap-3">
+                        <div class="flex-1">
+                            <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Nama Titik Checkpoint</label>
+                            <input type="text" id="input-checkpoint-name" placeholder="Contoh: LOBBY UTAMA / TANGGA UTARA LT 1" 
+                                   class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold uppercase text-slate-700">
+                        </div>
+                        <div class="flex items-end">
+                            <button onclick="tambahKeAntrean()" 
+                                    class="w-full md:w-auto bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm px-6 py-2.5 rounded-lg shadow transition-all flex items-center justify-center gap-2 uppercase cursor-pointer">
+                                <i class="fa-solid fa-plus"></i> Generate & Masuk Antrean
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+                    <div class="bg-slate-50 p-3 border-b border-slate-200 flex justify-between items-center">
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wide">
+                            Daftar Antrean Cetak Stiker (<span id="jumlah-antrean" class="text-blue-600">0</span> Titik)
+                        </span>
+                        <button onclick="kosongkanAntrean()" class="text-xs text-red-600 hover:text-red-800 font-bold flex items-center gap-1 bg-white border border-red-200 px-2.5 py-1 rounded-md shadow-sm transition-all cursor-pointer">
+                            <i class="fa-solid fa-trash-can"></i> Kosongkan Daftar
+                        </button>
+                    </div>
+
+                    <div class="overflow-x-auto max-h-64 overflow-y-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-slate-100/80 text-slate-500 text-[11px] font-bold uppercase border-b border-slate-200">
+                                    <th class="p-3 w-16 text-center">No</th>
+                                    <th class="p-3">Preview Layout Stiker</th>
+                                    <th class="p-3 w-20 text-center">Hapus</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tabel-antrean-body" class="text-sm divide-y divide-slate-100">
+                                <tr>
+                                    <td colspan="3" class="p-6 text-center text-slate-400 text-xs italic">Belum ada daftar rute. Silakan ketik nama lokasi di atas lalu klik tombol hijau, Bang!</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
+                        <button onclick="cetakAntreanMassal()" id="btn-cetak-massal" disabled
+                                class="bg-slate-400 text-white font-bold text-sm px-6 py-3 rounded-lg shadow flex items-center gap-2 uppercase cursor-not-allowed transition-all">
+                            <i class="fa-solid fa-print"></i> Cetak Semua Stiker di Antrean
+                        </button>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <div id="area-cetak-massal" class="hidden"></div>
+
+    <script>
+        // Array Penampung Daftar Rute Dinamis (Bisa menampung berapapun jumlah titik)
+        let antreanCheckpoint = [];
+
+        // 1. Fungsi Menambah Inputan Baru ke Antrean
+        function tambahKeAntrean() {
+            const inputEl = document.getElementById('input-checkpoint-name');
+            const namaRute = inputEl.value.trim().toUpperCase();
+
+            if (!namaRute) {
+                alert('Tolong ketik nama lokasi atau rutenya dulu, Bang!');
+                return;
+            }
+
+            if (antreanCheckpoint.includes(namaRute)) {
+                alert('Nama lokasi ini sudah ada di dalam antrean cetak, Bang!');
+                return;
+            }
+
+            // Simpan ke database lokal sementara (Array)
+            antreanCheckpoint.push(namaRute);
+            
+            // Bersihkan kolom input & fokus kembali
+            inputEl.value = '';
+            inputEl.focus();
+
+            // Refresh tabel antrean
+            updateTabelAntrean();
+        }
+
+        // 2. Fungsi Menghapus Salah Satu Baris Antrean
+        function hapusBarisRute(index) {
+            antreanCheckpoint.splice(index, 1);
+            updateTabelAntrean();
+        }
+
+        // 3. Fungsi Membersihkan Seluruh Isi Antrean
+        function kosongkanAntrean() {
+            if (antreanCheckpoint.length === 0) return;
+            if (confirm('Apakah Abang yakin ingin menghapus semua daftar antrean cetak stiker ini?')) {
+                antreanCheckpoint = [];
+                updateTabelAntrean();
+            }
+        }
+
+        // 4. Fungsi Sinkronisasi Data ke Tampilan Tabel HTML (Layar HP Admin)
+        function updateTabelAntrean() {
+            const tabelBody = document.getElementById('tabel-antrean-body');
+            const jumlahSpan = document.getElementById('jumlah-antrean');
+            const btnCetak = document.getElementById('btn-cetak-massal');
+
+            jumlahSpan.innerText = antreanCheckpoint.length;
+
+            if (antreanCheckpoint.length === 0) {
+                tabelBody.innerHTML = `
+                    <tr>
+                        <td colspan="3" class="p-6 text-center text-slate-400 text-xs italic">Belum ada daftar rute. Silakan ketik nama lokasi di atas lalu klik tombol hijau, Bang!</td>
+                    </tr>
+                `;
+                btnCetak.disabled = true;
+                btnCetak.className = "bg-slate-400 text-white font-bold text-sm px-6 py-3 rounded-lg shadow flex items-center gap-2 uppercase cursor-not-allowed transition-all";
+                return;
+            }
+
+            // Aktifkan tombol print jika ada data
+            btnCetak.disabled = false;
+            btnCetak.className = "bg-blue-950 hover:bg-blue-900 text-white font-bold text-sm px-6 py-3 rounded-lg shadow-md flex items-center gap-2 uppercase cursor-pointer transition-all";
+
+            tabelBody.innerHTML = '';
+            antreanCheckpoint.forEach((rute, index) => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50 transition-colors";
+                tr.innerHTML = `
+                    <td class="p-3 text-center text-slate-500 font-semibold text-xs">${index + 1}</td>
+                    <td class="p-3">
+                        <div class="flex flex-col bg-slate-50 border border-slate-200 rounded-lg p-2 max-w-xs">
+                            <span class="text-[11px] font-extrabold text-emerald-600 tracking-wider">▲ MULIA GROUP</span>
+                            <span class="text-xs font-bold text-slate-700 uppercase tracking-wide truncate">${rute}</span>
+                        </div>
+                    </td>
+                    <td class="p-3 text-center">
+                        <button onclick="hapusBarisRute(${index})" class="text-red-500 hover:text-red-700 p-2 transition-all cursor-pointer">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                    </td>
+                `;
+                tabelBody.appendChild(tr);
+            });
+        }
+
+        // 5. Fungsi Utama Render QR Code + Branding Cetak Ke Kertas Printer
+        function cetakAntreanMassal() {
+            const areaCetak = document.getElementById('area-cetak-massal');
+            areaCetak.innerHTML = ''; // Reset area cetak lama
+
+            if (antreanCheckpoint.length === 0) return;
+
+            // Generate satu per satu komponen stiker ke halaman cetak tersembunyi
+            antreanCheckpoint.forEach((rute, index) => {
+                const card = document.createElement('div');
+                card.className = 'qr-print-card';
+                card.innerHTML = `
+                    <p style="font-family:sans-serif; font-weight:900; color:#059669; font-size:14px; text-transform:uppercase; margin-bottom:10px; tracking-wide:0.05em;">▲ MULIA GROUP</p>
+                    <div id="qr-target-${index}"></div>
+                    <p style="font-family:sans-serif; font-weight:800; color:#1e293b; font-size:11px; text-transform:uppercase; margin-top:10px; line-height:1.3; border-top:1px solid #e2e8f0; padding-top:6px;">${rute}</p>
+                `;
+                areaCetak.appendChild(card);
+
+                // Eksekusi Library Pembuat QR Code Gambar
+                new QRCode(document.getElementById(`qr-target-${index}`), {
+                    text: rute,
+                    width: 140,
+                    height: 140,
+                    colorDark: "#000000",
+                    colorLight: "#ffffff",
+                    correctLevel: QRCode.CorrectLevel.M
+                });
+            });
+
+            // Jeda 500ms memberikan waktu bagi HP/Komputer memproses pembuatan seluruh gambar sebelum printer popup menyala
+            setTimeout(() => {
+                window.print();
+            }, 500);
+        }
+    </script>
+</body>
+</html>
